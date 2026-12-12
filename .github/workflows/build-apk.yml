@@ -1,0 +1,94 @@
+name: Build & Release SeekerScan APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Production SeekerScan Vercel Backend Proxy URL"
+        required: false
+        default: "https://seekerscan.vercel.app"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Generate ephemeral release signing keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore /tmp/seekerscan-release.jks \
+            -storetype PKCS12 \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -alias seekerscan \
+            -storepass "SeekerScan2026!" \
+            -keypass "SeekerScan2026!" \
+            -dname "CN=SeekerScan, OU=SolanaSeeker, O=SeekerScan, L=Global, S=Solana, C=US"
+
+      - name: Run JVM unit tests (Base58 + Solana Pay URI parser)
+        working-directory: android
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build signed Release APK
+        working-directory: android
+        env:
+          SEEKERSCAN_KEYSTORE_PATH: /tmp/seekerscan-release.jks
+          SEEKERSCAN_KEYSTORE_PASSWORD: "SeekerScan2026!"
+          SEEKERSCAN_KEY_ALIAS: seekerscan
+          SEEKERSCAN_KEY_PASSWORD: "SeekerScan2026!"
+          SEEKERSCAN_API_URL: ${{ github.event.inputs.api_base_url || vars.SEEKERSCAN_API_URL || 'https://seekerscan.vercel.app' }}
+        run: gradle assembleRelease --stacktrace
+
+      - name: Verify APK signature & zero-API-key-in-APK guarantee
+        run: |
+          APK_PATH="android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK_PATH"
+          cp "$APK_PATH" SeekerScan-v1.0.apk
+          ls -lh SeekerScan-v1.0.apk
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose SeekerScan-v1.0.apk
+
+          # Security assertion: confirm zero CoinGecko API keys were bundled inside APK
+          if unzip -p SeekerScan-v1.0.apk classes.dex | strings | grep -q "CG-[A-Za-z0-9]\{16,\}"; then
+            echo "ERROR: CoinGecko API key detected inside APK!"
+            exit 1
+          fi
+          echo "PASS: APK verified signed and contains zero CoinGecko API keys."
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SeekerScan-v1.0-apk
+          path: SeekerScan-v1.0.apk
+
+      - name: Publish GitHub Release v1.0.0 with SeekerScan-v1.0.apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 SeekerScan-v1.0.apk --clobber
+          else
+            gh release create v1.0.0 SeekerScan-v1.0.apk \
+              --title "SeekerScan v1.0.0 — Solana Seeker Native APK" \
+              --notes "Signed native Kotlin + Jetpack Compose APK for Solana Seeker (Android 8.0+ / API 26+). Includes CameraX + ML Kit QR scanner, NFC tap-to-scan, Mobile Wallet Adapter 2.0 (Seed Vault), WorkManager rug-drop push notifications, and CoinGecko Analyst Pro zero-key-in-APK proxy."
+          fi

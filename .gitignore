@@ -1,0 +1,29 @@
+# OS & IDE
+.DS_Store
+.idea/
+*.iml
+.vscode/
+
+# Node / Backend
+backend/node_modules/
+backend/.next/
+backend/out/
+backend/.vercel/
+backend/.env*
+!backend/.env.example
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/.cxx/
+*.hprof
+
+# Signing keys & local APKs (never commit keystores)
+*.jks
+*.keystore
+*.p12
+*.pepk
+key.properties
