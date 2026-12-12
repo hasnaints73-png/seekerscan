@@ -138,6 +138,60 @@ class SeekerApiClient(private val baseUrlProvider: () -> String) {
             }
         }
 
+    suspend fun scanWalletXray(address: String): Result<WalletXrayResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val encoded = URLEncoder.encode(address.trim(), "UTF-8")
+                val req = Request.Builder()
+                    .url("${baseUrl()}/api/mobile/wallet?address=$encoded")
+                    .header("Accept", "application/json")
+                    .header("X-SeekerScan-Client", "android-native-1.0")
+                    .get()
+                    .build()
+
+                http.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val errMsg = runCatching { JSONObject(body).optString("error") }
+                            .getOrNull()
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "Wallet X-Ray failed (HTTP ${resp.code})"
+                        throw IllegalStateException(errMsg)
+                    }
+                    val root = JSONObject(body)
+                    val arr = root.optJSONArray("holdings") ?: JSONArray()
+                    val holdings = mutableListOf<WalletTokenHolding>()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        holdings.add(
+                            WalletTokenHolding(
+                                mint = o.optString("mint"),
+                                program = o.optString("program", "SPL Token"),
+                                balanceUi = o.optDouble("balanceUi", 0.0),
+                                symbol = o.optString("symbol", "TOKEN"),
+                                name = o.optString("name", "Unknown"),
+                                valueUsd = o.optNullableDouble("valueUsd"),
+                                status = o.optString("status", "DUST_OR_UNLISTED"),
+                                note = o.optString("note", "")
+                            )
+                        )
+                    }
+                    WalletXrayResult(
+                        walletAddress = root.optString("walletAddress", address),
+                        solBalance = root.optDouble("solBalance", 0.0),
+                        splAccountCount = root.optInt("splAccountCount", 0),
+                        token2022AccountCount = root.optInt("token2022AccountCount", 0),
+                        emptyAccountCount = root.optInt("emptyAccountCount", 0),
+                        reclaimableSolRent = root.optDouble("reclaimableSolRent", 0.0),
+                        reclaimableRentUsd = root.optDouble("reclaimableRentUsd", 0.0),
+                        dustOrRiskCount = root.optInt("dustOrRiskCount", 0),
+                        verifiedCount = root.optInt("verifiedCount", 0),
+                        holdings = holdings
+                    )
+                }
+            }
+        }
+
     private fun parseScanResult(root: JSONObject): ScanResult {
         val t = root.getJSONObject("token")
         val oc = root.getJSONObject("onchain")

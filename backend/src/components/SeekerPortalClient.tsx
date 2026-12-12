@@ -19,7 +19,11 @@ import {
   Wallet,
   Zap,
 } from "lucide-react";
-import type { MobileScanResult, MobileTrendingItem } from "@/lib/mobile-engine";
+import type {
+  MobileScanResult,
+  MobileTrendingItem,
+  MobileWalletXrayResult,
+} from "@/lib/mobile-engine";
 
 interface TestQrCard {
   title: string;
@@ -102,13 +106,38 @@ export default function SeekerPortalClient({
   initialTrending,
   dataTier,
 }: Props) {
-  const [phoneTab, setPhoneTab] = useState<"scan" | "discover" | "alerts">("scan");
+  const [phoneTab, setPhoneTab] = useState<"scan" | "discover" | "alerts" | "wallet">("scan");
   const [queryInput, setQueryInput] = useState("BONK");
   const [scanResult, setScanResult] = useState<MobileScanResult | null>(initialScan);
   const [trending, setTrending] = useState<MobileTrendingItem[]>(initialTrending);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [alertCheckMsg, setAlertCheckMsg] = useState<string | null>(null);
+  const [walletInput, setWalletInput] = useState(
+    "86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY"
+  );
+  const [walletXray, setWalletXray] = useState<MobileWalletXrayResult | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
+
+  async function runWalletAudit(addr: string) {
+    const clean = addr.trim();
+    if (!clean) return;
+    setLoading(true);
+    setWalletError(null);
+    try {
+      const res = await fetch(`/api/mobile/wallet?address=${encodeURIComponent(clean)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setWalletError(data.error || "Wallet scan failed.");
+      } else {
+        setWalletXray(data as MobileWalletXrayResult);
+      }
+    } catch {
+      setWalletError("Network error while scanning Solana wallet.");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function triggerScan(target: string) {
     const clean = target.trim();
@@ -339,13 +368,18 @@ export default function SeekerPortalClient({
                     <div className="text-sm font-bold text-white">SeekerScan HUD</div>
                     <div className="text-[10px] text-[#14F195]">Live /api/mobile/* Preview</div>
                   </div>
-                  <div className="flex gap-1 rounded-lg bg-white/5 p-0.5 text-[11px]">
-                    {(["scan", "discover", "alerts"] as const).map((tab) => (
+                  <div className="flex gap-1 rounded-lg bg-white/5 p-0.5 text-[10px]">
+                    {(["scan", "discover", "alerts", "wallet"] as const).map((tab) => (
                       <button
                         key={tab}
                         type="button"
-                        onClick={() => setPhoneTab(tab)}
-                        className={`rounded-md px-2.5 py-1 font-semibold capitalize transition ${
+                        onClick={() => {
+                          setPhoneTab(tab);
+                          if (tab === "wallet" && !walletXray && !loading) {
+                            void runWalletAudit(walletInput);
+                          }
+                        }}
+                        className={`rounded-md px-2 py-1 font-semibold capitalize transition ${
                           phoneTab === tab
                             ? "bg-[#14F195] text-[#04130D]"
                             : "text-slate-400 hover:text-white"
@@ -616,6 +650,125 @@ export default function SeekerPortalClient({
                         <div className="rounded-xl border border-white/15 bg-black/40 p-3 text-xs text-emerald-200 flex items-start gap-2">
                           <CheckCircle2 className="h-4 w-4 shrink-0 text-[#14F195] mt-0.5" />
                           <span>{alertCheckMsg}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {phoneTab === "wallet" && (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-[#14F195]/30 bg-[#14F195]/10 p-3 space-y-1">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#14F195]">
+                          <Wallet className="h-3.5 w-3.5" /> Seeker Wallet Dust &amp; SOL Rent X-Ray
+                        </div>
+                        <p className="text-[10px] text-slate-300 leading-snug">
+                          Read-only SPL + Token-2022 audit: detects empty accounts with reclaimable
+                          SOL rent &amp; CoinGecko-verified vs. unlisted dust tokens.
+                        </p>
+                      </div>
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void runWalletAudit(walletInput);
+                        }}
+                        className="flex gap-1.5"
+                      >
+                        <input
+                          value={walletInput}
+                          onChange={(e) => setWalletInput(e.target.value)}
+                          placeholder="Paste Solana wallet address"
+                          className="flex-1 rounded-xl border border-white/15 bg-black/40 px-2.5 py-2 font-mono text-[10px] text-white focus:border-[#14F195] focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          className="rounded-xl bg-[#14F195] px-3 py-2 text-[11px] font-bold text-[#04130D] hover:bg-[#32f7a5] disabled:opacity-50"
+                        >
+                          {loading ? "..." : "X-Ray"}
+                        </button>
+                      </form>
+
+                      {walletError && (
+                        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-2.5 text-[11px] text-rose-200">
+                          {walletError}
+                        </div>
+                      )}
+
+                      {walletXray && (
+                        <div className="space-y-2.5">
+                          <div className="grid grid-cols-3 gap-1.5 text-center">
+                            <div className="rounded-xl border border-white/10 bg-black/35 p-2">
+                              <div className="text-[9px] text-slate-400">Reclaim Rent</div>
+                              <div className="text-xs font-bold text-[#14F195]">
+                                +{walletXray.reclaimableSolRent.toFixed(4)} SOL
+                              </div>
+                              <div className="text-[9px] text-slate-400">
+                                {walletXray.emptyAccountCount} empty
+                              </div>
+                            </div>
+                            <div className="rounded-xl border border-white/10 bg-black/35 p-2">
+                              <div className="text-[9px] text-slate-400">SPL / T-2022</div>
+                              <div className="text-xs font-bold text-white">
+                                {walletXray.splAccountCount} / {walletXray.token2022AccountCount}
+                              </div>
+                              <div className="text-[9px] text-slate-400">
+                                {walletXray.solBalance.toFixed(2)} SOL
+                              </div>
+                            </div>
+                            <div className="rounded-xl border border-white/10 bg-black/35 p-2">
+                              <div className="text-[9px] text-slate-400">Dust / Risk</div>
+                              <div className="text-xs font-bold text-amber-300">
+                                {walletXray.dustOrRiskCount} flagged
+                              </div>
+                              <div className="text-[9px] text-emerald-300">
+                                {walletXray.verifiedCount} liquid
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5 max-h-[260px] overflow-y-auto">
+                            {walletXray.holdings.slice(0, 8).map((h) => (
+                              <button
+                                key={h.mint}
+                                type="button"
+                                onClick={() => {
+                                  setQueryInput(h.mint);
+                                  void triggerScan(h.mint);
+                                }}
+                                className="w-full text-left rounded-xl border border-white/10 bg-white/[0.03] hover:border-[#14F195]/40 p-2 flex items-center justify-between gap-2 transition"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] font-bold text-white truncate">
+                                      {h.symbol}
+                                    </span>
+                                    <span className="rounded bg-white/10 px-1 py-0.5 text-[8px] text-slate-300">
+                                      {h.program}
+                                    </span>
+                                  </div>
+                                  <div className="text-[9px] text-slate-400 truncate">{h.note}</div>
+                                </div>
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                    h.status === "VERIFIED"
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : h.status === "THIN_RISK"
+                                      ? "bg-amber-500/20 text-amber-300"
+                                      : "bg-rose-500/20 text-rose-300"
+                                  }`}
+                                >
+                                  {h.status === "VERIFIED"
+                                    ? h.valueUsd !== null
+                                      ? fmtUsd(h.valueUsd)
+                                      : "LIQUID"
+                                    : h.status === "THIN_RISK"
+                                    ? "THIN"
+                                    : "DUST"}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>

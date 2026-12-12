@@ -125,6 +125,39 @@ export interface AlertEvaluationItem {
   reason: string;
 }
 
+export interface WalletTokenHolding {
+  mint: string;
+  program: "SPL Token" | "Token-2022";
+  balanceUi: number;
+  symbol: string;
+  name: string;
+  priceUsd: number | null;
+  valueUsd: number | null;
+  reserveUsd: number | null;
+  status: "VERIFIED" | "THIN_RISK" | "DUST_OR_UNLISTED";
+  note: string;
+}
+
+export interface MobileWalletXrayResult {
+  walletAddress: string;
+  solBalance: number;
+  solPriceUsd: number;
+  splAccountCount: number;
+  token2022AccountCount: number;
+  emptyAccountCount: number;
+  reclaimableSolRent: number;
+  reclaimableRentUsd: number;
+  dustOrRiskCount: number;
+  verifiedCount: number;
+  holdings: WalletTokenHolding[];
+  meta: {
+    fetchedAt: string;
+    stale: boolean;
+    dataTier: "CoinGecko Analyst Pro" | "CoinGecko Demo";
+    attribution: string;
+  };
+}
+
 // Bounded LRU Cache (Cloudflare-hardened: 200 entries max, 5-min MAX_STALE_MS)
 interface CacheEntry<T> {
   data: T;
@@ -1098,4 +1131,239 @@ export async function evaluateMobileAlerts(
     triggeredCount: results.filter((r) => r.triggered).length,
     results,
   };
+}
+
+const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const RENT_EXEMPT_TOKEN_ACCOUNT_SOL = 0.00203928;
+
+interface RpcTokenAccountValue {
+  account?: {
+    data?: {
+      parsed?: {
+        info?: {
+          mint?: string;
+          tokenAmount?: {
+            uiAmount?: number | null;
+            amount?: string;
+          };
+        };
+      };
+    };
+  };
+}
+
+async function solanaRpcCall<T>(method: string, params: unknown[]): Promise<T | null> {
+  const rpcUrl = process.env.SOLANA_RPC_URL?.trim() || "https://api.mainnet-beta.solana.com";
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 7000);
+  try {
+    const res = await fetch(rpcUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      signal: ctrl.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { result?: T };
+    return json.result ?? null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function runMobileWalletXray(
+  walletAddress: string
+): Promise<MobileWalletXrayResult> {
+  if (!isValidSolanaAddress(walletAddress)) {
+    throw new Error("Invalid Base58 Solana wallet address.");
+  }
+
+  const cacheKey = `wallet:${walletAddress}`;
+  const cached = cacheGet<MobileWalletXrayResult>(cacheKey);
+  if (cached && !cached.stale) {
+    return cached.hit;
+  }
+
+  const cfg = getCoinGeckoConfig();
+  try {
+    const [balRes, splRes, t22Res, solPriceRes] = await Promise.all([
+      solanaRpcCall<{ value?: number }>("getBalance", [walletAddress]),
+      solanaRpcCall<{ value?: RpcTokenAccountValue[] }>("getTokenAccountsByOwner", [
+        walletAddress,
+        { programId: SPL_TOKEN_PROGRAM_ID },
+        { encoding: "jsonParsed" },
+      ]),
+      solanaRpcCall<{ value?: RpcTokenAccountValue[] }>("getTokenAccountsByOwner", [
+        walletAddress,
+        { programId: TOKEN_2022_PROGRAM_ID },
+        { encoding: "jsonParsed" },
+      ]),
+      fetchCgJson<{ solana?: { usd?: number } }>("/simple/price?ids=solana&vs_currencies=usd", 5000).catch(
+        () => ({ solana: { usd: 0 } })
+      ),
+    ]);
+
+    const solBalance = Number(((balRes?.value ?? 0) / 1_000_000_000).toFixed(4));
+    const solPriceUsd = toNum(solPriceRes?.solana?.usd, 0);
+
+    const splAccounts = splRes?.value || [];
+    const t22Accounts = t22Res?.value || [];
+
+    let emptyAccountCount = 0;
+    const activeMap = new Map<
+      string,
+      { mint: string; program: "SPL Token" | "Token-2022"; balanceUi: number }
+    >();
+
+    const ingest = (list: RpcTokenAccountValue[], program: "SPL Token" | "Token-2022") => {
+      for (const item of list) {
+        const info = item.account?.data?.parsed?.info;
+        const mint = info?.mint;
+        if (!mint) continue;
+        const rawAmt = info?.tokenAmount?.amount || "0";
+        const uiAmt = info?.tokenAmount?.uiAmount ?? 0;
+        if (rawAmt === "0" || uiAmt <= 0) {
+          emptyAccountCount += 1;
+          continue;
+        }
+        const prev = activeMap.get(mint);
+        if (prev) {
+          prev.balanceUi += uiAmt;
+        } else {
+          activeMap.set(mint, { mint, program, balanceUi: uiAmt });
+        }
+      }
+    };
+
+    ingest(splAccounts, "SPL Token");
+    ingest(t22Accounts, "Token-2022");
+
+    const activeList = Array.from(activeMap.values()).slice(0, 18);
+
+    // Batch CoinGecko Analyst Pro lookup for up to 18 active mints in 1 call!
+    const cgTokenMap = new Map<
+      string,
+      { symbol: string; name: string; priceUsd: number; reserveUsd: number }
+    >();
+
+    if (activeList.length > 0) {
+      const joined = activeList.map((a) => a.mint).join(",");
+      try {
+        const multiRes = await fetchCgJson<{
+          data?: Array<{
+            attributes?: {
+              address?: string;
+              symbol?: string;
+              name?: string;
+              price_usd?: string | null;
+              total_reserve_in_usd?: string | null;
+            };
+          }>;
+        }>(`/onchain/networks/solana/tokens/multi/${encodeURIComponent(joined)}`, 7000);
+
+        for (const t of multiRes.data || []) {
+          const addr = t.attributes?.address;
+          if (!addr) continue;
+          cgTokenMap.set(addr, {
+            symbol: t.attributes?.symbol || "TOKEN",
+            name: t.attributes?.name || "Unknown Token",
+            priceUsd: toNum(t.attributes?.price_usd),
+            reserveUsd: toNum(t.attributes?.total_reserve_in_usd),
+          });
+        }
+      } catch {
+        // Proceed gracefully; unindexed tokens show as DUST_OR_UNLISTED
+      }
+    }
+
+    const holdings: WalletTokenHolding[] = activeList
+      .map((a): WalletTokenHolding => {
+        const cg = cgTokenMap.get(a.mint);
+        if (!cg || cg.priceUsd <= 0 || cg.reserveUsd < 1000) {
+          return {
+            mint: a.mint,
+            program: a.program,
+            balanceUi: Number(a.balanceUi.toPrecision(6)),
+            symbol: cg?.symbol || `${a.mint.slice(0, 4)}...`,
+            name: cg?.name || (a.program === "Token-2022" ? "Token-2022 / Seeker Asset" : "Unlisted / Dust Token"),
+            priceUsd: cg && cg.priceUsd > 0 ? cg.priceUsd : null,
+            valueUsd: cg && cg.priceUsd > 0 ? Number((a.balanceUi * cg.priceUsd).toFixed(4)) : null,
+            reserveUsd: cg ? cg.reserveUsd : 0,
+            status: "DUST_OR_UNLISTED",
+            note:
+              a.program === "Token-2022"
+                ? "Token-2022 asset (could be Seeker SGT/NFT or unindexed mint — verify before closing)."
+                : "No liquid Solana DEX pool (<$1K reserve) — likely airdrop spam or dead dust.",
+          };
+        }
+
+        const valUsd = Number((a.balanceUi * cg.priceUsd).toFixed(2));
+        if (cg.reserveUsd < 50_000) {
+          return {
+            mint: a.mint,
+            program: a.program,
+            balanceUi: Number(a.balanceUi.toPrecision(6)),
+            symbol: cg.symbol,
+            name: cg.name,
+            priceUsd: cg.priceUsd,
+            valueUsd: valUsd,
+            reserveUsd: cg.reserveUsd,
+            status: "THIN_RISK",
+            note: `Thin DEX liquidity (${formatCompactUsd(cg.reserveUsd)}) — check slippage before swapping.`,
+          };
+        }
+
+        return {
+          mint: a.mint,
+          program: a.program,
+          balanceUi: Number(a.balanceUi.toPrecision(6)),
+          symbol: cg.symbol,
+          name: cg.name,
+          priceUsd: cg.priceUsd,
+          valueUsd: valUsd,
+          reserveUsd: cg.reserveUsd,
+          status: "VERIFIED",
+          note: `Liquid Solana market (${formatCompactUsd(cg.reserveUsd)} total DEX reserve).`,
+        };
+      })
+      .sort((a, b) => (b.valueUsd ?? -1) - (a.valueUsd ?? -1));
+
+    const reclaimableSolRent = Number((emptyAccountCount * RENT_EXEMPT_TOKEN_ACCOUNT_SOL).toFixed(5));
+    const reclaimableRentUsd = Number((reclaimableSolRent * solPriceUsd).toFixed(2));
+
+    const result: MobileWalletXrayResult = {
+      walletAddress,
+      solBalance,
+      solPriceUsd,
+      splAccountCount: splAccounts.length,
+      token2022AccountCount: t22Accounts.length,
+      emptyAccountCount,
+      reclaimableSolRent,
+      reclaimableRentUsd,
+      dustOrRiskCount: holdings.filter((h) => h.status !== "VERIFIED").length,
+      verifiedCount: holdings.filter((h) => h.status === "VERIFIED").length,
+      holdings,
+      meta: {
+        fetchedAt: new Date().toISOString(),
+        stale: false,
+        dataTier: cfg.dataTier,
+        attribution: "Powered by CoinGecko API",
+      },
+    };
+
+    cacheSet(cacheKey, result, 60_000);
+    return result;
+  } catch (err) {
+    if (cached) {
+      return {
+        ...cached.hit,
+        meta: { ...cached.hit.meta, stale: true },
+      };
+    }
+    throw err;
+  }
 }

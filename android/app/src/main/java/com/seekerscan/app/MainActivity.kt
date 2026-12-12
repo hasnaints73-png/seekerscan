@@ -84,6 +84,7 @@ import com.seekerscan.app.data.AlertStorage
 import com.seekerscan.app.data.ScanResult
 import com.seekerscan.app.data.SeekerApiClient
 import com.seekerscan.app.data.TrendingToken
+import com.seekerscan.app.data.WalletXrayResult
 import com.seekerscan.app.data.WatchAlertRule
 import com.seekerscan.app.scanner.QrCameraView
 import com.seekerscan.app.ui.components.SafetyHudCard
@@ -319,6 +320,11 @@ private fun SeekerScanApp(
     var walletAddress by remember { mutableStateOf(storage.getWalletAddress()) }
     var lastAttestation by remember { mutableStateOf(storage.getLastAttestation()) }
     var apiBaseUrlInput by remember { mutableStateOf(storage.getApiBaseUrl()) }
+    var watchWalletInput by remember {
+        mutableStateOf(storage.getWalletAddress() ?: "86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY")
+    }
+    var walletXray by remember { mutableStateOf<WalletXrayResult?>(null) }
+    var walletXrayLoading by remember { mutableStateOf(false) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -941,6 +947,7 @@ private fun SeekerScanApp(
                                                 onConnectWallet()
                                                     .onSuccess { addr ->
                                                         walletAddress = addr
+                                                        watchWalletInput = addr
                                                         storage.setWalletAddress(addr)
                                                         snackbarHostState.showSnackbar("Connected Seeker Wallet!")
                                                     }
@@ -972,6 +979,174 @@ private fun SeekerScanApp(
                                             shape = RoundedCornerShape(12.dp)
                                         ) {
                                             Text("Disconnect", color = SeekerRose)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = SeekerSurface),
+                            border = BorderStroke(1.dp, SeekerCyan.copy(alpha = 0.4f)),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    "Wallet Dust & Reclaimable SOL Rent X-Ray",
+                                    color = SeekerText,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
+                                Text(
+                                    "Read-only SPL + Token-2022 audit: counts empty token accounts with reclaimable SOL rent and flags CoinGecko-unlisted dust/scam drops without blind signing.",
+                                    color = SeekerMuted,
+                                    fontSize = 11.sp
+                                )
+                                OutlinedTextField(
+                                    value = watchWalletInput,
+                                    onValueChange = { watchWalletInput = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    label = { Text("Solana Wallet (Watch Mode or MWA)", fontSize = 11.sp) }
+                                )
+                                Button(
+                                    onClick = {
+                                        val target = watchWalletInput.trim()
+                                        if (target.isNotEmpty()) {
+                                            scope.launch {
+                                                walletXrayLoading = true
+                                                apiClient.scanWalletXray(target)
+                                                    .onSuccess { walletXray = it }
+                                                    .onFailure {
+                                                        snackbarHostState.showSnackbar(
+                                                            it.message ?: "Wallet X-Ray failed"
+                                                        )
+                                                    }
+                                                walletXrayLoading = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SeekerCyan),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        if (walletXrayLoading) "Scanning SPL & Token-2022..." else "Run Live Wallet Dust & Rent X-Ray",
+                                        color = Color(0xFF04130D),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
+                                walletXray?.let { xray ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Card(
+                                            modifier = Modifier.weight(1f),
+                                            colors = CardDefaults.cardColors(containerColor = SeekerSurfaceAlt)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text("Reclaim Rent", color = SeekerMuted, fontSize = 10.sp)
+                                                Text(
+                                                    String.format(Locale.US, "+%.4f SOL", xray.reclaimableSolRent),
+                                                    color = SeekerEmerald,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                                Text("${xray.emptyAccountCount} empty", color = SeekerMuted, fontSize = 9.sp)
+                                            }
+                                        }
+                                        Card(
+                                            modifier = Modifier.weight(1f),
+                                            colors = CardDefaults.cardColors(containerColor = SeekerSurfaceAlt)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text("SPL / T-2022", color = SeekerMuted, fontSize = 10.sp)
+                                                Text(
+                                                    "${xray.splAccountCount} / ${xray.token2022AccountCount}",
+                                                    color = SeekerText,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                                Text(
+                                                    String.format(Locale.US, "%.2f SOL", xray.solBalance),
+                                                    color = SeekerMuted,
+                                                    fontSize = 9.sp
+                                                )
+                                            }
+                                        }
+                                        Card(
+                                            modifier = Modifier.weight(1f),
+                                            colors = CardDefaults.cardColors(containerColor = SeekerSurfaceAlt)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(8.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text("Dust / Risk", color = SeekerMuted, fontSize = 10.sp)
+                                                Text(
+                                                    "${xray.dustOrRiskCount} flagged",
+                                                    color = SeekerAmber,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                                Text("${xray.verifiedCount} liquid", color = SeekerEmerald, fontSize = 9.sp)
+                                            }
+                                        }
+                                    }
+
+                                    xray.holdings.take(6).forEach { h ->
+                                        val statusColor = when (h.status) {
+                                            "VERIFIED" -> SeekerEmerald
+                                            "THIN_RISK" -> SeekerAmber
+                                            else -> SeekerRose
+                                        }
+                                        Card(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { performScan(h.mint, vibrate = true) },
+                                            colors = CardDefaults.cardColors(containerColor = SeekerSurfaceAlt),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                    Text(
+                                                        "${h.symbol} · ${h.program}",
+                                                        color = SeekerText,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp
+                                                    )
+                                                    Text(
+                                                        h.note,
+                                                        color = SeekerMuted,
+                                                        fontSize = 10.sp,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Text(
+                                                    h.status.replace("_", " "),
+                                                    color = statusColor,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                )
+                                            }
                                         }
                                     }
                                 }

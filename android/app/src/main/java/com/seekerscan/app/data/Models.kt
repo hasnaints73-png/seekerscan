@@ -91,3 +91,27 @@ data class AlertEvalResult(
     val severity: String,
     val reason: String
 )
+
+data class WalletTokenHolding(
+    val mint: String,
+    val program: String,
+    val balanceUi: Double,
+    val symbol: String,
+    val name: String,
+    val valueUsd: Double?,
+    val status: String, // VERIFIED | THIN_RISK | DUST_OR_UNLISTED
+    val note: String
+)
+
+data class WalletXrayResult(
+    val walletAddress: String,
+    val solBalance: Double,
+    val splAccountCount: Int,
+    val token2022AccountCount: Int,
+    val emptyAccountCount: Int,
+    val reclaimableSolRent: Double,
+    val reclaimableRentUsd: Double,
+    val dustOrRiskCount: Int,
+    val verifiedCount: Int,
+    val holdings: List<WalletTokenHolding>
+)
