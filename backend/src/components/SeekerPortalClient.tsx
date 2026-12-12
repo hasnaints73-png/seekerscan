@@ -290,11 +290,14 @@ export default function SeekerPortalClient({
                   <Smartphone className="h-3.5 w-3.5" /> Install on Solana Seeker / Android 8.0+
                 </div>
                 <h2 className="text-lg font-bold text-white">
-                  Scan QR with your Seeker phone to sideload signed `SeekerScan-v1.0.apk`
+                  Scan QR with your Seeker phone to sideload signed{" "}
+                  <code className="font-mono text-[#14F195]">SeekerScan-v1.0.apk</code>
                 </h2>
                 <p className="text-xs text-slate-300">
-                  Compiled & signed automatically via GitHub Actions CI (`assembleRelease` + unit tests).
-                  Zero API keys inside the APK — all Analyst Pro calls route securely through this Vercel proxy.
+                  Compiled &amp; signed automatically via GitHub Actions CI (
+                  <code className="font-mono text-white">assembleRelease</code> + unit tests). Zero
+                  API keys inside the APK — all Analyst Pro calls route securely through this Vercel
+                  proxy.
                 </p>
                 <div className="flex flex-wrap justify-center sm:justify-start gap-2 pt-1">
                   <a
