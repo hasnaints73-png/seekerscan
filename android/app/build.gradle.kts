@@ -86,7 +86,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     // Solana Mobile Stack — Mobile Wallet Adapter 2.0 (Seeker Seed Vault / Phantom / Solflare)
-    implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.2.1")
+    implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.0.5")
 
     // CameraX + Google ML Kit Barcode/QR Scanner
     implementation("androidx.camera:camera-camera2:1.4.0")

@@ -14,7 +14,7 @@ SeekerScan is a **100% native Kotlin + Jetpack Compose Android app** built speci
 |---|---|
 | **CameraX 1.4 + ML Kit Barcode Scanning** | Live back-camera QR viewfinder scanning SPL mints, `solana:` Pay checkout QRs, `seekerscan://` deep links, and DexScreener/Jupiter/Pump.fun URLs with haptic buzz (`VibrationEffect`). |
 | **NFC Tap-to-Scan (`NfcAdapter`)** | Foreground NDEF dispatch reads any Solana token or `solana:` URI NFC card/sticker and opens the Safety HUD in 1 second. |
-| **Solana Mobile Wallet Adapter 2.0** | Native `com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.2.1` targeting `Solana.Mainnet` for Seeker Seed Vault / Phantom Mobile / Solflare Mobile authorization & Ed25519 signed Safety Receipts (`signMessagesDetached`). |
+| **Solana Mobile Wallet Adapter 2.0** | Native `com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.0.5` targeting `Solana.Mainnet` for Seeker Seed Vault / Phantom Mobile / Solflare Mobile authorization & Ed25519 signed Safety Receipts (`signMessagesDetached`). |
 | **WorkManager 15-Min Rug-Drop Push Alerts** | Periodic background `CoroutineWorker` polls `/api/mobile/alerts/check` and fires high-priority Android status-bar `NotificationCompat` alerts that deep-link straight back to the alerted token. |
 | **Native Jetpack Compose `Canvas` Sparkline** | Renders CoinGecko 24h hourly OHLCV candles directly on GPU canvas with zero WebView overhead. |
 
