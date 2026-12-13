@@ -305,14 +305,19 @@ function parsePoolMeta(
   const baseRelId = pool.relationships?.base_token?.data?.id || "";
   const mint = extractMintFromRelId(baseRelId);
   const tokenInc = included.find((i) => i.type === "token" && i.id === baseRelId);
-  const rawName = attrs.name || "Unknown Pool";
-  const slashSymbol = rawName.split("/")[0]?.trim() || "TOKEN";
-  const symbol = tokenInc?.attributes?.symbol || slashSymbol;
-  const name = tokenInc?.attributes?.name || symbol;
+  const cleanInline = (s: string, max = 40) =>
+    s.replace(/[\r\n\t\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  const rawName = cleanInline(attrs.name || "Unknown Pool", 48) || "Unknown Pool";
+  const slashSymbol = cleanInline(rawName.split("/")[0]?.trim() || "TOKEN", 20) || "TOKEN";
+  const symbol = cleanInline(tokenInc?.attributes?.symbol || slashSymbol, 20) || "TOKEN";
+  const name = cleanInline(tokenInc?.attributes?.name || symbol, 48) || symbol;
   const poolAddress = attrs.address || extractMintFromRelId(pool.id);
-  const dex = (pool.relationships?.dex?.data?.id || "solana-dex")
-    .replace(/-/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+  const dex = cleanInline(
+    (pool.relationships?.dex?.data?.id || "solana-dex")
+      .replace(/-/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase()),
+    32
+  ) || "Solana Dex";
 
   const createdAt = attrs.pool_created_at || null;
   let poolAgeHours: number | null = null;
@@ -1043,88 +1048,140 @@ export async function evaluateMobileAlerts(
   results: AlertEvaluationItem[];
 }> {
   const capped = rules.slice(0, 10);
-  const results = await Promise.all(
-    capped.map(async (rule): Promise<AlertEvaluationItem> => {
-      try {
-        const scan = await runMobileScan(rule.mint);
-        const price = scan.token.priceUsd;
-        const liq = scan.token.liquidityUsd;
-
-        if (
-          typeof rule.minLiquidityUsd === "number" &&
-          rule.minLiquidityUsd > 0 &&
-          liq < rule.minLiquidityUsd
-        ) {
-          return {
-            id: rule.id,
-            mint: rule.mint,
-            symbol: scan.token.symbol || rule.symbol,
-            currentPriceUsd: price,
-            currentLiquidityUsd: liq,
-            triggered: true,
-            severity: "CRITICAL",
-            reason: `RUG-DROP ALERT: ${scan.token.symbol} liquidity fell to ${formatCompactUsd(liq)} (below ${formatCompactUsd(rule.minLiquidityUsd)} floor)!`,
-          };
-        }
-
-        if (
-          typeof rule.targetPriceAboveUsd === "number" &&
-          rule.targetPriceAboveUsd > 0 &&
-          price >= rule.targetPriceAboveUsd
-        ) {
-          return {
-            id: rule.id,
-            mint: rule.mint,
-            symbol: scan.token.symbol || rule.symbol,
-            currentPriceUsd: price,
-            currentLiquidityUsd: liq,
-            triggered: true,
-            severity: "INFO",
-            reason: `TARGET HIT: ${scan.token.symbol} broke above ${formatPriceUsd(rule.targetPriceAboveUsd)} (now ${formatPriceUsd(price)}).`,
-          };
-        }
-
-        if (
-          typeof rule.targetPriceBelowUsd === "number" &&
-          rule.targetPriceBelowUsd > 0 &&
-          price <= rule.targetPriceBelowUsd
-        ) {
-          return {
-            id: rule.id,
-            mint: rule.mint,
-            symbol: scan.token.symbol || rule.symbol,
-            currentPriceUsd: price,
-            currentLiquidityUsd: liq,
-            triggered: true,
-            severity: "WARNING",
-            reason: `PRICE DROP: ${scan.token.symbol} fell below ${formatPriceUsd(rule.targetPriceBelowUsd)} (now ${formatPriceUsd(price)}).`,
-          };
-        }
-
-        return {
-          id: rule.id,
-          mint: rule.mint,
-          symbol: scan.token.symbol || rule.symbol,
-          currentPriceUsd: price,
-          currentLiquidityUsd: liq,
-          triggered: false,
-          severity: "INFO",
-          reason: `Monitoring ${scan.token.symbol} at ${formatPriceUsd(price)} (Liq ${formatCompactUsd(liq)}).`,
-        };
-      } catch {
-        return {
-          id: rule.id,
-          mint: rule.mint,
-          symbol: rule.symbol,
-          currentPriceUsd: null,
-          currentLiquidityUsd: null,
-          triggered: false,
-          severity: "INFO",
-          reason: "Unable to refresh quote right now.",
-        };
-      }
-    })
+  const uniqueMints = Array.from(
+    new Set(capped.map((r) => r.mint.trim()).filter((m) => isValidSolanaAddress(m)))
   );
+
+  const batchQuotes = new Map<
+    string,
+    { symbol: string; priceUsd: number; liquidityUsd: number }
+  >();
+
+  if (uniqueMints.length > 0) {
+    const joined = uniqueMints.join(",");
+    const cacheKey = `alerts-multi:${joined}`;
+    const hit = cacheGet<Array<[string, { symbol: string; priceUsd: number; liquidityUsd: number }]>>(cacheKey);
+    if (hit && !hit.stale) {
+      for (const [k, v] of hit.hit) batchQuotes.set(k, v);
+    } else {
+      try {
+        const multiRes = await fetchCgJson<{
+          data?: Array<{
+            attributes?: {
+              address?: string;
+              symbol?: string;
+              price_usd?: string | null;
+              total_reserve_in_usd?: string | null;
+            };
+          }>;
+        }>(`/onchain/networks/solana/tokens/multi/${encodeURIComponent(joined)}`, 7000);
+
+        for (const item of multiRes.data || []) {
+          const addr = item.attributes?.address;
+          if (!addr) continue;
+          const cleanSym = (item.attributes?.symbol || "TOKEN")
+            .replace(/[\r\n\t\x00-\x1f\x7f]/g, " ")
+            .trim()
+            .slice(0, 20);
+          batchQuotes.set(addr, {
+            symbol: cleanSym || "TOKEN",
+            priceUsd: toNum(item.attributes?.price_usd),
+            liquidityUsd: toNum(item.attributes?.total_reserve_in_usd),
+          });
+        }
+        cacheSet(cacheKey, Array.from(batchQuotes.entries()), 30_000);
+      } catch {
+        // Fallback: individual rules without batch data report gracefully below
+      }
+    }
+  }
+
+  const results: AlertEvaluationItem[] = capped.map((rule): AlertEvaluationItem => {
+    const quote = batchQuotes.get(rule.mint.trim());
+    const safeRuleSymbol = (rule.symbol || "TOKEN")
+      .replace(/[\r\n\t\x00-\x1f\x7f]/g, " ")
+      .trim()
+      .slice(0, 20) || "TOKEN";
+
+    if (!quote || quote.priceUsd <= 0) {
+      return {
+        id: rule.id,
+        mint: rule.mint,
+        symbol: quote?.symbol || safeRuleSymbol,
+        currentPriceUsd: null,
+        currentLiquidityUsd: null,
+        triggered: false,
+        severity: "INFO",
+        reason: "Unable to refresh quote right now.",
+      };
+    }
+
+    const price = quote.priceUsd;
+    const liq = quote.liquidityUsd;
+    const sym = quote.symbol || safeRuleSymbol;
+
+    if (
+      typeof rule.minLiquidityUsd === "number" &&
+      rule.minLiquidityUsd > 0 &&
+      liq < rule.minLiquidityUsd
+    ) {
+      return {
+        id: rule.id,
+        mint: rule.mint,
+        symbol: sym,
+        currentPriceUsd: price,
+        currentLiquidityUsd: liq,
+        triggered: true,
+        severity: "CRITICAL",
+        reason: `RUG-DROP ALERT: ${sym} liquidity fell to ${formatCompactUsd(liq)} (below ${formatCompactUsd(rule.minLiquidityUsd)} floor)!`,
+      };
+    }
+
+    if (
+      typeof rule.targetPriceAboveUsd === "number" &&
+      rule.targetPriceAboveUsd > 0 &&
+      price >= rule.targetPriceAboveUsd
+    ) {
+      return {
+        id: rule.id,
+        mint: rule.mint,
+        symbol: sym,
+        currentPriceUsd: price,
+        currentLiquidityUsd: liq,
+        triggered: true,
+        severity: "INFO",
+        reason: `TARGET HIT: ${sym} broke above ${formatPriceUsd(rule.targetPriceAboveUsd)} (now ${formatPriceUsd(price)}).`,
+      };
+    }
+
+    if (
+      typeof rule.targetPriceBelowUsd === "number" &&
+      rule.targetPriceBelowUsd > 0 &&
+      price <= rule.targetPriceBelowUsd
+    ) {
+      return {
+        id: rule.id,
+        mint: rule.mint,
+        symbol: sym,
+        currentPriceUsd: price,
+        currentLiquidityUsd: liq,
+        triggered: true,
+        severity: "WARNING",
+        reason: `PRICE DROP: ${sym} fell below ${formatPriceUsd(rule.targetPriceBelowUsd)} (now ${formatPriceUsd(price)}).`,
+      };
+    }
+
+    return {
+      id: rule.id,
+      mint: rule.mint,
+      symbol: sym,
+      currentPriceUsd: price,
+      currentLiquidityUsd: liq,
+      triggered: false,
+      severity: "INFO",
+      reason: `Monitoring ${sym} at ${formatPriceUsd(price)} (Liq ${formatCompactUsd(liq)}).`,
+    };
+  });
 
   return {
     evaluatedAt: new Date().toISOString(),

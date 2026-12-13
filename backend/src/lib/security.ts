@@ -12,23 +12,26 @@ const rateBuckets = new Map<string, RateBucket>();
 const MAX_BUCKETS = 1000;
 
 export function getClientIp(req: NextRequest): string {
+  const vercelIp = req.headers.get("x-vercel-forwarded-for");
+  if (vercelIp) return vercelIp.split(",")[0].trim().slice(0, 64);
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp) return realIp.trim().slice(0, 64);
   const xff = req.headers.get("x-forwarded-for");
   if (xff) {
     const first = xff.split(",")[0]?.trim();
     if (first) return first.slice(0, 64);
   }
-  const realIp = req.headers.get("x-real-ip");
-  if (realIp) return realIp.trim().slice(0, 64);
   return "anonymous";
 }
 
 export function checkRateLimit(
   req: NextRequest,
   limit = 60,
-  windowMs = 60_000
+  windowMs = 60_000,
+  scope = "default"
 ): { allowed: boolean; remaining: number; retryAfterSec: number } {
   const now = Date.now();
-  const ip = getClientIp(req);
+  const ip = `${scope}:${getClientIp(req)}`;
 
   if (rateBuckets.size > MAX_BUCKETS) {
     for (const [key, bucket] of rateBuckets.entries()) {
@@ -85,15 +88,21 @@ export function parseScanInput(raw: string): ParsedScanInput | null {
 
   // 1. Solana Pay URI: solana:<recipient>?amount=...&spl-token=<mint>&label=...
   if (trimmed.toLowerCase().startsWith("solana:")) {
-    const withoutScheme = trimmed.slice(7);
-    const [pathPart, queryPart = ""] = withoutScheme.split("?");
+    const withoutScheme = trimmed.slice(7).split("#")[0] || "";
+    const qIdx = withoutScheme.indexOf("?");
+    const pathPart = qIdx >= 0 ? withoutScheme.slice(0, qIdx) : withoutScheme;
+    const queryPart = qIdx >= 0 ? withoutScheme.slice(qIdx + 1) : "";
     const recipient = pathPart.replace(/^\/+/, "").trim();
     const params = new URLSearchParams(queryPart);
+    if (params.getAll("spl-token").length > 1 || params.getAll("amount").length > 1) {
+      return null;
+    }
     const splToken = params.get("spl-token")?.trim() || null;
     const amount = params.get("amount")?.trim() || null;
     const label = params.get("label")?.trim() || null;
 
-    if (splToken && isValidSolanaAddress(splToken)) {
+    if (splToken !== null) {
+      if (!isValidSolanaAddress(splToken)) return null;
       return {
         rawInput: trimmed,
         inputType: "solana_pay_uri",
@@ -114,6 +123,7 @@ export function parseScanInput(raw: string): ParsedScanInput | null {
         solanaPayLabel: label,
       };
     }
+    return null;
   }
 
   // 2. Custom deep link: seekerscan://token/<mint-or-ticker>

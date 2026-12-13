@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.nfc.NdefMessage
+import android.nfc.NdefRecord
 import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
@@ -197,13 +198,15 @@ class MainActivity : ComponentActivity() {
                 val uri = record.toUri()
                 if (uri != null) return uri.toString()
                 val payload = record.payload
-                if (payload.isNotEmpty()) {
+                if (payload.isEmpty()) continue
+                if (record.tnf == NdefRecord.TNF_WELL_KNOWN && record.type.contentEquals(NdefRecord.RTD_TEXT)) {
                     val status = payload[0].toInt()
                     val langLen = status and 0x3F
                     if (payload.size > langLen + 1) {
                         val encoding = if ((status and 0x80) == 0) Charsets.UTF_8 else Charset.forName("UTF-16")
                         return String(payload, langLen + 1, payload.size - langLen - 1, encoding)
                     }
+                } else if (record.tnf == NdefRecord.TNF_MIME_MEDIA && record.toMimeType() == "text/plain") {
                     return String(payload, Charsets.UTF_8)
                 }
             }
@@ -257,23 +260,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun signSafetyAttestation(message: String): Result<Pair<String, String>> {
-        val result = walletAdapter.transact(activityResultSender) { authResult ->
-            val accountBytes = authResult.accounts.first().publicKey
-            val signRes = signMessagesDetached(
-                messages = arrayOf(message.encodeToByteArray()),
-                addresses = arrayOf(accountBytes)
-            )
-            val sigBytes = signRes.messages.first().signatures.first()
-            Pair(Base58.encode(accountBytes), Base58.encode(sigBytes))
-        }
-        return when (result) {
-            is TransactionResult.Success -> Result.success(result.payload)
-            is TransactionResult.NoWalletFound -> Result.failure(
-                IllegalStateException(
+        return runCatching {
+            val result = walletAdapter.transact(activityResultSender) { authResult ->
+                val accountBytes = authResult.accounts.firstOrNull()?.publicKey
+                    ?: throw IllegalStateException("Wallet returned no authorized account.")
+                val signRes = signMessagesDetached(
+                    messages = arrayOf(message.encodeToByteArray()),
+                    addresses = arrayOf(accountBytes)
+                )
+                val sigBytes = signRes.messages.firstOrNull()?.signatures?.firstOrNull()
+                    ?: throw IllegalStateException("Wallet returned no message signature.")
+                Pair(Base58.encode(accountBytes), Base58.encode(sigBytes))
+            }
+            when (result) {
+                is TransactionResult.Success -> result.payload
+                is TransactionResult.NoWalletFound -> throw IllegalStateException(
                     "No MWA 2.0 wallet detected. Open on Solana Seeker or install Phantom/Solflare."
                 )
-            )
-            is TransactionResult.Failure -> Result.failure(IllegalStateException(result.message))
+                is TransactionResult.Failure -> throw IllegalStateException(result.message)
+            }
         }
     }
 }
@@ -572,8 +577,12 @@ private fun SeekerScanApp(
                                 scan = result,
                                 walletConnected = walletAddress != null,
                                 onOpenJupiter = { url ->
-                                    val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                    context.startActivity(i)
+                                    runCatching {
+                                        val parsedUri = Uri.parse(url)
+                                        if (parsedUri.scheme == "https" && parsedUri.host == "jup.ag") {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, parsedUri))
+                                        }
+                                    }
                                 },
                                 onAddAlert = { scanned ->
                                     val newRule = WatchAlertRule(
@@ -609,11 +618,13 @@ private fun SeekerScanApp(
                                 },
                                 onAttestWithWallet = { scanned ->
                                     scope.launch {
+                                        val cleanSym = scanned.token.symbol.replace(Regex("[\\r\\n\\t]"), " ").trim().take(20)
+                                        val cleanTs = scanned.fetchedAt.replace(Regex("[\\r\\n\\t]"), " ").trim().take(36)
                                         val msg = "SeekerScan Safety Attestation\n" +
-                                            "Token: ${scanned.token.symbol} (${scanned.token.mint})\n" +
+                                            "Token: $cleanSym (${scanned.token.mint})\n" +
                                             "Verdict: ${scanned.verdict} (${scanned.safetyScore}/100)\n" +
                                             "Liquidity: ${formatCompactUsd(scanned.token.liquidityUsd)}\n" +
-                                            "Timestamp: ${scanned.fetchedAt}"
+                                            "Timestamp: $cleanTs"
                                         onSignAttestation(msg)
                                             .onSuccess { (addr, sig) ->
                                                 walletAddress = addr

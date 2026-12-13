@@ -18,6 +18,25 @@ class SolanaInputParserTest {
     }
 
     @Test
+    fun stripsFragmentSmugglingAndRejectsDuplicateSplTokenAndMalformedPercent() {
+        // Fragment smuggling: `#&spl-token=...` must NOT spoof an SPL token check on a native SOL URI
+        val smuggled =
+            "solana:7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU?amount=10#&spl-token=DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+        val parsedSmuggled = SolanaInputParser.parse(smuggled)
+        assertNotNull(parsedSmuggled)
+        assertEquals("Solana Pay URI", parsedSmuggled?.kind)
+
+        // Duplicate spl-token desync must be rejected
+        val dup =
+            "solana:DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263?spl-token=DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263&spl-token=JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"
+        assertNull(SolanaInputParser.parse(dup))
+
+        // Malformed % escape must safely return null instead of crashing MainActivity
+        val badPct = "solana:DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263?label=100%"
+        assertNull(SolanaInputParser.parse(badPct))
+    }
+
+    @Test
     fun parsesSeekerDeepLink() {
         val parsed = SolanaInputParser.parse("seekerscan://token/EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm")
         assertNotNull(parsed)

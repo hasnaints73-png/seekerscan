@@ -20,23 +20,24 @@ object SolanaInputParser {
 
     fun isValidSolanaAddress(value: String): Boolean = BASE58_REGEX.matches(value.trim())
 
-    fun parse(rawInput: String): ParsedMobileInput? {
+    fun parse(rawInput: String): ParsedMobileInput? = runCatching {
         val trimmed = rawInput.trim().take(512)
         if (trimmed.isEmpty()) return null
 
         // 1. Solana Pay URI: solana:<recipient>?spl-token=<mint>&amount=...&label=...
         if (trimmed.lowercase().startsWith("solana:")) {
-            val body = trimmed.substring(7)
-            val parts = body.split("?", limit = 2)
+            val noFragment = trimmed.substring(7).substringBefore('#')
+            val parts = noFragment.split("?", limit = 2)
             val recipient = parts[0].trimStart('/').trim()
-            val queryParams = parseQueryParams(parts.getOrNull(1).orEmpty())
+            val queryParams = parseQueryParamsStrict(parts.getOrNull(1).orEmpty()) ?: return null
             val splToken = queryParams["spl-token"]
             val label = queryParams["label"]
 
-            if (!splToken.isNullOrBlank() && isValidSolanaAddress(splToken)) {
+            if (splToken != null) {
+                if (!isValidSolanaAddress(splToken)) return null
                 return ParsedMobileInput(
                     raw = trimmed,
-                    queryForApi = trimmed,
+                    queryForApi = trimmed.substringBefore('#'),
                     kind = "Solana Pay SPL",
                     label = label ?: "SPL Checkout"
                 )
@@ -44,11 +45,12 @@ object SolanaInputParser {
             if (isValidSolanaAddress(recipient)) {
                 return ParsedMobileInput(
                     raw = trimmed,
-                    queryForApi = trimmed,
+                    queryForApi = trimmed.substringBefore('#'),
                     kind = "Solana Pay URI",
                     label = label
                 )
             }
+            return null
         }
 
         // 2. Custom deep link: seekerscan://token/<mint-or-symbol>
@@ -78,7 +80,7 @@ object SolanaInputParser {
                         label = uri.host
                     )
                 }
-                val params = parseQueryParams(uri.rawQuery.orEmpty())
+                val params = parseQueryParamsLenient(uri.rawQuery.orEmpty())
                 for (key in listOf("spl-token", "mint", "token", "address", "outputMint")) {
                     val v = params[key]
                     if (!v.isNullOrBlank() && isValidSolanaAddress(v)) {
@@ -125,19 +127,48 @@ object SolanaInputParser {
             )
         }
 
-        return null
-    }
+        null
+    }.getOrNull()
 
-    private fun parseQueryParams(query: String): Map<String, String> {
+    /**
+     * Strict query parser for Solana Pay URIs:
+     * - Rejects duplicate `spl-token` or `amount` parameters to prevent parser desync attacks
+     * - Safely catches malformed `%` escapes instead of throwing IllegalArgumentException
+     */
+    private fun parseQueryParamsStrict(query: String): Map<String, String>? {
         if (query.isBlank()) return emptyMap()
         val result = mutableMapOf<String, String>()
         for (pair in query.split("&")) {
             if (pair.isBlank()) continue
             val idx = pair.indexOf('=')
             if (idx > 0) {
-                val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
-                val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                val k = runCatching { URLDecoder.decode(pair.substring(0, idx), "UTF-8") }.getOrNull()
+                    ?: return null
+                val v = runCatching { URLDecoder.decode(pair.substring(idx + 1), "UTF-8") }.getOrNull()
+                    ?: return null
+                if ((k == "spl-token" || k == "amount") && result.containsKey(k)) {
+                    return null
+                }
                 result[k] = v
+            }
+        }
+        return result
+    }
+
+    private fun parseQueryParamsLenient(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        val result = mutableMapOf<String, String>()
+        for (pair in query.split("&")) {
+            if (pair.isBlank()) continue
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val k = runCatching { URLDecoder.decode(pair.substring(0, idx), "UTF-8") }.getOrNull()
+                    ?: continue
+                val v = runCatching { URLDecoder.decode(pair.substring(idx + 1), "UTF-8") }.getOrNull()
+                    ?: continue
+                if (!result.containsKey(k)) {
+                    result[k] = v
+                }
             }
         }
         return result

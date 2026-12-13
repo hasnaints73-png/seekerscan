@@ -7,7 +7,7 @@ export async function OPTIONS() {
 }
 
 export async function POST(req: NextRequest) {
-  const rate = checkRateLimit(req, 30, 60_000);
+  const rate = checkRateLimit(req, 8, 60_000, "alerts-check");
   if (!rate.allowed) {
     return NextResponse.json(
       { error: "Rate limit exceeded." },
@@ -17,6 +17,10 @@ export async function POST(req: NextRequest) {
 
   let body: { rules?: unknown };
   try {
+    const cl = Number(req.headers.get("content-length") || 0);
+    if (Number.isFinite(cl) && cl > 16_384) {
+      return NextResponse.json({ error: "Payload too large." }, { status: 413 });
+    }
     const text = await req.text();
     if (text.length > 16_384) {
       return NextResponse.json({ error: "Payload too large." }, { status: 413 });

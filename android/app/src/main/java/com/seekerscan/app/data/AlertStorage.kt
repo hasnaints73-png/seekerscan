@@ -4,6 +4,7 @@ import android.content.Context
 import com.seekerscan.app.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 
 class AlertStorage(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -11,14 +12,19 @@ class AlertStorage(context: Context) {
         Context.MODE_PRIVATE
     )
 
+    private fun isValidHttpsProxyUrl(candidate: String): Boolean = runCatching {
+        val u = URI(candidate)
+        u.scheme?.lowercase() == "https" && !u.host.isNullOrBlank()
+    }.getOrDefault(false)
+
     fun getApiBaseUrl(): String =
         prefs.getString(KEY_API_URL, BuildConfig.API_BASE_URL)
-            ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+            ?.takeIf { isValidHttpsProxyUrl(it) }
             ?: BuildConfig.API_BASE_URL
 
     fun setApiBaseUrl(url: String) {
         val cleaned = url.trim().trimEnd('/')
-        if (cleaned.startsWith("https://") || cleaned.startsWith("http://")) {
+        if (isValidHttpsProxyUrl(cleaned)) {
             prefs.edit().putString(KEY_API_URL, cleaned).apply()
         }
     }

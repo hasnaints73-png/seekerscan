@@ -31,18 +31,28 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Generate ephemeral release signing keystore
+      - name: Provision release signing keystore
+        env:
+          SEEKERSCAN_KEYSTORE_B64: ${{ secrets.SEEKERSCAN_KEYSTORE_B64 }}
+          SEEKERSCAN_KEYSTORE_PASSWORD: ${{ secrets.SEEKERSCAN_KEYSTORE_PASSWORD }}
         run: |
-          keytool -genkeypair -v \
-            -keystore /tmp/seekerscan-release.jks \
-            -storetype PKCS12 \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -alias seekerscan \
-            -storepass "SeekerScan2026!" \
-            -keypass "SeekerScan2026!" \
-            -dname "CN=SeekerScan, OU=SolanaSeeker, O=SeekerScan, L=Global, S=Solana, C=US"
+          if [ -n "$SEEKERSCAN_KEYSTORE_B64" ] && [ -n "$SEEKERSCAN_KEYSTORE_PASSWORD" ]; then
+            echo "$SEEKERSCAN_KEYSTORE_B64" | base64 -d > /tmp/seekerscan-release.jks
+            echo "KEYSTORE_PASS=$SEEKERSCAN_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          else
+            EPHEMERAL_PASS=$(openssl rand -hex 20)
+            keytool -genkeypair -v \
+              -keystore /tmp/seekerscan-release.jks \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias seekerscan \
+              -storepass "$EPHEMERAL_PASS" \
+              -keypass "$EPHEMERAL_PASS" \
+              -dname "CN=SeekerScan, OU=SolanaSeeker, O=SeekerScan, L=Global, S=Solana, C=US"
+            echo "KEYSTORE_PASS=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
+          fi
 
       - name: Run JVM unit tests (Base58 + Solana Pay URI parser)
         working-directory: android
@@ -52,9 +62,9 @@ jobs:
         working-directory: android
         env:
           SEEKERSCAN_KEYSTORE_PATH: /tmp/seekerscan-release.jks
-          SEEKERSCAN_KEYSTORE_PASSWORD: "SeekerScan2026!"
+          SEEKERSCAN_KEYSTORE_PASSWORD: ${{ env.KEYSTORE_PASS }}
           SEEKERSCAN_KEY_ALIAS: seekerscan
-          SEEKERSCAN_KEY_PASSWORD: "SeekerScan2026!"
+          SEEKERSCAN_KEY_PASSWORD: ${{ env.KEYSTORE_PASS }}
           SEEKERSCAN_API_URL: ${{ github.event.inputs.api_base_url || vars.SEEKERSCAN_API_URL || 'https://seekerscan.vercel.app' }}
         run: gradle assembleRelease --stacktrace
 
