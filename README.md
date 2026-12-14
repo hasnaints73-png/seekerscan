@@ -2,7 +2,10 @@
 
 **Track 5: Seeker Mobile Apps with CoinGecko Data** (*Long Tail: a CoinGecko API Hackathon on Solana*)
 
-> **Powered by CoinGecko API** (CoinGecko Analyst Pro on-chain endpoints + Solana Mainnet RPC + Jupiter Quote API)
+- **Download Signed Native Android APK (`v1.0.0`, 34 MB):** https://github.com/hasnaints73-png/seekerscan/releases/latest/download/SeekerScan-v1.0.apk
+- **Live Companion Portal, Judge QR Test Bench & Proxy:** https://seekerscan.vercel.app/
+- **Data Attribution:** Powered by [CoinGecko API](https://www.coingecko.com/en/api) (Analyst Pro on-chain endpoints) + Solana Mainnet RPC + Jupiter Quote API
+- **Security:** Zero CoinGecko API keys in APK (`classes.dex` CI-verified), Cloudflare `security-audit` hardened (strict Solana Pay `#fragment`/duplicate-param/NDEF parsing with JUnit 4 tests, batched `/tokens/multi` alerts, HTTPS-only proxy, persistent CI release keystore)
 
 SeekerScan is a **100% native Kotlin + Jetpack Compose Android app** built specifically for **Solana Seeker** hardware, paired with a hardened Next.js mobile API proxy so **zero CoinGecko API keys are ever shipped inside the `.apk`**.
 
