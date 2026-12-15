@@ -14,9 +14,22 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://seekerscan.vercel.app"),
   title: "SeekerScan — Native Solana Seeker QR & NFC Token Safety Scanner",
   description:
     "Native Kotlin + Jetpack Compose mobile app for Solana Seeker with CameraX ML Kit QR scanning, NFC tap-to-scan, MWA 2.0 Seed Vault auth, WorkManager rug-drop push alerts, and CoinGecko Analyst Pro data.",
+  openGraph: {
+    title: "SeekerScan — Native Solana Seeker QR & NFC Token Safety Scanner",
+    description: "Native Kotlin + Jetpack Compose mobile app for Solana Seeker with CameraX ML Kit QR scanning, NFC tap-to-scan, MWA 2.0 Seed Vault auth, WorkManager rug-drop push alerts, and CoinGecko Analyst Pro data.",
+    url: "https://seekerscan.vercel.app",
+    siteName: "SeekerScan",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "SeekerScan — Native Solana Seeker QR & NFC Token Safety Scanner",
+    description: "Native Kotlin + Jetpack Compose mobile app for Solana Seeker with CameraX ML Kit QR scanning, NFC tap-to-scan, MWA 2.0 Seed Vault auth, WorkManager rug-drop push alerts, and CoinGecko Analyst Pro data.",
+  },
 };
 
 export default function RootLayout({
